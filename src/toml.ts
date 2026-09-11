@@ -72,6 +72,9 @@ const TOML_REDACT_KEYS = new Set([
   "token",
   "secret",
   "password",
+  "password_hash",
+  "session_key",
+  "model_api_key",
 ]);
 
 /** Detect secrets in a `key = value` assignment and return a masked value. */
