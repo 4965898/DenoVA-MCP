@@ -24,6 +24,8 @@ import {
   writeAutomations,
   listSkills,
   readSkill,
+  listAgentConfigs,
+  readAgentConfig,
   createProject,
   outlineCandidates,
   humanizeBytes,
@@ -519,6 +521,39 @@ server.registerTool(
   }
 );
 
+// ---------------------------------------------------------------- agent configs
+
+server.registerTool(
+  "denova_list_agent_configs",
+  {
+    title: "列出 Agent 配置文件",
+    description: "列出 Denova agents/ 目录下所有用户可编辑的 Agent 配置（main/custom/subagents 三类），返回相对路径与脱敏后的内容。",
+    inputSchema: {},
+  },
+  () => {
+    const home = resolveHomeDir();
+    return json(listAgentConfigs(home));
+  }
+);
+
+server.registerTool(
+  "denova_read_agent_config",
+  {
+    title: "读取单个 Agent 配置",
+    description: "按分类与名称读取单个 Agent 配置文件的完整内容（已脱敏敏感字段）。",
+    inputSchema: {
+      kind: z.enum(["main", "custom", "subagents"]).describe("配置分类：main / custom / subagents"),
+      name: z.string().describe("配置名称（不含 .toml 后缀），例如 writing"),
+    },
+  },
+  ({ kind, name }) => {
+    const home = resolveHomeDir();
+    const entry = readAgentConfig(home, kind, name);
+    if (!entry) throw new Error(`找不到 Agent 配置：${kind}/${name}.toml`);
+    return text(`# ${entry.relPath}\n\n${entry.content}`);
+  }
+);
+
 // ---------------------------------------------------------------- automations
 
 server.registerTool(
@@ -531,7 +566,8 @@ server.registerTool(
   ({ project }) => {
     const home = resolveHomeDir();
     const dir = resolveProjectDir(home, project);
-    return json(listAutomations(dir));
+    const name = project ?? currentBook(home) ?? "";
+    return json(listAutomations(home, name, dir));
   }
 );
 
@@ -548,7 +584,8 @@ server.registerTool(
   ({ project, tasks }) => {
     const home = resolveHomeDir();
     const dir = resolveProjectDir(home, project);
-    writeAutomations(dir, tasks);
+    const name = project ?? currentBook(home) ?? "";
+    writeAutomations(home, name, dir, tasks);
     return text("已写入自动化任务");
   }
 );
