@@ -15,7 +15,7 @@
 │  / 任意 HaaS 平台)  │                                   ▼
 └────────────────────┘                        ┌─────────────────────┐
                                              │  Denova 数据目录      │
-                                             │  books.json / projects│
+                                             │  books.json / projects
                                              └─────────────────────┘
 ```
 
@@ -39,9 +39,10 @@ Denova 是一款开源 AI 小说创作平台，自带 AI Agent（写作 Agent、
 - ⚙️ **配置**：读取 Denova `config.toml`（**API 密钥强制脱敏**，绝不外泄明文密钥）
 - 🧩 **Skills / 工作流**：列出并读取 Denova 写作 Skills 指引（continue / outline / rewrite / lore / novel-heavy …），让外部 agent 按官方工作流规范创作
 - 🤖 **自动化 & 版本**：读写自动化任务，查看/创建 Git 版本快照
+- 🧩 **Agent 配置**：列出/读取 Denova Agent 配置文件（main / custom / subagents）
 - 🔒 **安全**：仅 stdio 本地通信，不开放网络端口；写操作限定在作品目录内
 
-内置 **27 个工具**（`denova_` 前缀）：
+内置 **29 个工具**（`denova_` 前缀）：
 
 | 类别 | 工具 |
 | --- | --- |
@@ -52,6 +53,7 @@ Denova 是一款开源 AI 小说创作平台，自带 AI Agent（写作 Agent、
 | 资料库 lore | `denova_list_lore_items` · `denova_read_lore_items` · `denova_write_lore_items` |
 | 配置 | `denova_read_config` |
 | Skills | `denova_list_skills` · `denova_read_skill` |
+| Agent 配置 | `denova_list_agent_configs` · `denova_read_agent_config` |
 | 自动化 | `denova_list_automations` · `denova_write_automations` |
 | 作品 | `denova_create_project` |
 | 版本 | `denova_list_versions` · `denova_create_version` |
@@ -59,7 +61,7 @@ Denova 是一款开源 AI 小说创作平台，自带 AI Agent（写作 Agent、
 ## 环境要求
 
 - Node.js ≥ 18（推荐 20+）
-- 一个已安装的 Denova 本地部署（包含 `books.json` 与 `projects/` 的数据目录）
+- 一个已安装的 Denova 本地部署（**0.4.x**：包含 `projects.json`、`projects/`、`stores/` 与 `agents/`；兼容旧版 `books.json`）
 
 ## 安装
 
@@ -157,8 +159,15 @@ denova-mcp 直接操作以下 Denova 文件结构：
 
 ```
 <denova 数据目录>/
-├── books.json                      # 作品注册表（当前作品 + 作品列表）
-├── config.toml                     # 用户级配置（含模型/密钥 → MCP 脱敏读取）
+├── projects.json                    # 作品注册表（0.4.x，v5：当前作品 + 作品列表 + store 映射）
+├── books.json                       # 作品注册表（旧版兼容）
+├── config.toml                      # 用户级配置（含模型/密钥 → MCP 脱敏读取）
+├── agents/                          # Agent 配置文件（0.4.x）
+│   ├── main/*.toml                  # 主 Agent（writing / game …）
+│   ├── custom/*.toml                # 自定义 Agent
+│   └── subagents/*.toml             # 子 Agent
+├── stores/
+│   └── <store_dir>/automations/tasks.json  # 自动化任务（0.4.x）
 └── projects/
     └── <书名>/
         ├── chapters/               # 章节正文（markdown，可平铺或按卷分组）
@@ -170,11 +179,10 @@ denova-mcp 直接操作以下 Denova 文件结构：
         │   └── character-states.md # 角色当前状态
         ├── CREATOR.md              # 全书创作说明 / 写作约定
         ├── ideas.md                # 点子
-        └── .denova/
+        └── .denova/                # 旧版自动化任务等（兼容读取）
             ├── lore/items.json     # 资料库（稳定设定，version2）
-            ├── automations/tasks.json # 自动化任务
-            ├── config.toml         # 作品级配置
-            └── sessions/           # AI Agent 会话记录
+            ├── automations/tasks.json
+            └── config.toml         # 作品级配置
 ```
 
 ## 开发和测试
@@ -191,7 +199,7 @@ node scripts/smoke.mjs     # 冒烟测试（真实目录只读 + 临时目录写
 ```
 denova-mcp/
 ├── src/
-│   ├── index.ts    # MCP 服务器入口 + 27 个工具注册
+│   ├── index.ts    # MCP 服务器入口 + 29 个工具注册
 │   ├── denova.ts   # Denova 文件系统客户端（发现/章节/资料库/版本/配置）
 │   └── toml.ts     # 最小 TOML 解析 + 密钥脱敏
 ├── scripts/
@@ -237,4 +245,4 @@ A：这是 Denova 自身的布局策略——若作品已有章节在子目录�
 
 ---
 
-*Disclaimer：本 MCP 为独立开源项目，与 Denova 官方无隶属关系。*
+*Disclaimer：本 MCP 为独立开源项目，与 Denova 官方无隶属关系。*}
