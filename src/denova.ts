@@ -81,6 +81,20 @@ function writeJson(file: string, data: unknown): void {
 
 /** List books/projects registered in books.json. */
 export function listBooks(homeDir: string): Book[] {
+  // Denova >= 0.4: projects.json (v5, with store_dir / location). Fall back to
+  // the legacy books.json so both versions keep working.
+  const projectsPath = path.join(homeDir, "projects.json");
+  if (fs.existsSync(projectsPath)) {
+    const doc = readJson<{ projects?: Array<{ id?: string; name?: string; type?: string; store_dir?: string; location?: { kind?: string; path?: string } }> }>(projectsPath);
+    return (doc.projects ?? [])
+      .filter((p) => p.type !== "agents")
+      .map((p) => ({
+        name: p.name ?? p.store_dir ?? p.id ?? "未命名作品",
+        path: (p.location?.kind === "managed" && p.location.path)
+          ? path.resolve(homeDir, p.location.path)
+          : path.join(homeDir, "projects", p.name ?? p.store_dir ?? ""),
+      }));
+  }
   const booksPath = path.join(homeDir, "books.json");
   if (!fs.existsSync(booksPath)) return [];
   const doc = readJson<{ books?: Book[]; current?: string }>(booksPath);
@@ -91,6 +105,12 @@ export function listBooks(homeDir: string): Book[] {
 }
 
 export function currentBook(homeDir: string): string | undefined {
+  const projectsPath = path.join(homeDir, "projects.json");
+  if (fs.existsSync(projectsPath)) {
+    const doc = readJson<{ current_book_id?: string; projects?: Array<{ id?: string; name?: string }> }>(projectsPath);
+    const cur = (doc.projects ?? []).find((p) => p.id === doc.current_book_id);
+    if (cur?.name) return cur.name;
+  }
   const booksPath = path.join(homeDir, "books.json");
   if (!fs.existsSync(booksPath)) return undefined;
   const doc = readJson<{ current?: string }>(booksPath);
@@ -396,14 +416,35 @@ export async function createVersion(projectDir: string, message: string): Promis
 
 /* ------------------------------ automations ------------------------------ */
 
-export function listAutomations(projectDir: string): unknown {
-  const file = path.join(projectDir, ".denova", "automations", "tasks.json");
-  if (!fs.existsSync(file)) return [];
-  return readJson(file);
+/** Resolve a book's store directory name (Denova >= 0.4 stores/ layout). */
+export function storeDirFor(homeDir: string, projectName: string): string | null {
+  const projectsPath = path.join(homeDir, "projects.json");
+  if (fs.existsSync(projectsPath)) {
+    const doc = readJson<{ projects?: Array<{ name?: string; store_dir?: string }> }>(projectsPath);
+    const p = (doc.projects ?? []).find((x) => x.name === projectName);
+    if (p?.store_dir) return p.store_dir;
+  }
+  return null;
 }
 
-export function writeAutomations(projectDir: string, tasks: unknown): void {
-  const file = path.join(projectDir, ".denova", "automations", "tasks.json");
+/** Tasks file locations in priority order: 0.4+ store, legacy project path. */
+function automationsCandidates(homeDir: string, projectName: string, projectDir: string): string[] {
+  const store = storeDirFor(homeDir, projectName);
+  const out: string[] = [];
+  if (store) out.push(path.join(homeDir, "stores", store, "automations", "tasks.json"));
+  out.push(path.join(projectDir, ".denova", "automations", "tasks.json"));
+  return out;
+}
+
+export function listAutomations(homeDir: string, projectName: string, projectDir: string): unknown {
+  for (const file of automationsCandidates(homeDir, projectName, projectDir)) {
+    if (fs.existsSync(file)) return readJson(file);
+  }
+  return [];
+}
+
+export function writeAutomations(homeDir: string, projectName: string, projectDir: string, tasks: unknown): void {
+  const [file] = automationsCandidates(homeDir, projectName, projectDir);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   writeJson(file, tasks);
 }
@@ -462,7 +503,59 @@ export function readSkill(homeDir: string, name: string, projectDir?: string): s
   return null;
 }
 
-/* --------------------------- project creation ----------------------------- */
+/* ------------------------- agent configs (Denova >= 0.4) ------------------- */
+
+export interface AgentConfigEntry {
+  relPath: string; // e.g. main/writing.toml
+  kind: "main" | "custom" | "subagents";
+  file: string;
+  content: string;
+}
+
+/** List user-editable Agent profile files under <denova_dir>/agents/. */
+export function listAgentConfigs(homeDir: string): AgentConfigEntry[] {
+  const agentsRoot = path.join(homeDir, "agents");
+  if (!fs.existsSync(agentsRoot)) return [];
+  const out: AgentConfigEntry[] = [];
+  const walk = (dir: string, rel: string) => {
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {
+      return;
+    }
+    names.sort((a, b) => a.localeCompare(b, "zh"));
+    for (const n of names) {
+      const full = path.join(dir, n);
+      const relPath = rel ? `${rel}/${n}` : n;
+      let isDir = false;
+      try {
+        isDir = fs.statSync(full).isDirectory();
+      } catch {
+        continue;
+      }
+      if (isDir) {
+        walk(full, relPath);
+      } else if (n.endsWith(".toml")) {
+        const seg = relPath.split("/")[0];
+        if (seg === "main" || seg === "custom" || seg === "subagents") {
+          out.push({ relPath, kind: seg, file: full, content: fs.readFileSync(full, "utf-8") });
+        }
+      }
+    }
+  };
+  walk(agentsRoot, "");
+  out.sort((a, b) => a.relPath.localeCompare(b.relPath, "zh"));
+  return out;
+}
+
+export function readAgentConfig(homeDir: string, kind: string, name: string): AgentConfigEntry | null {
+  const safeKind: AgentConfigEntry["kind"] = ["main", "custom", "subagents"].includes(kind) ? (kind as AgentConfigEntry["kind"]) : "main";
+  const safeName = name.replace(/[\\\/:*?"<>|\n\r]/g, "");
+  const full = path.join(homeDir, "agents", safeKind, `${safeName}.toml`);
+  if (!fs.existsSync(full)) return null;
+  return { relPath: `${safeKind}/${safeName}.toml`, kind: safeKind, file: full, content: fs.readFileSync(full, "utf-8") };
+}
 
 export function createProject(homeDir: string, name: string): string {
   if (!name || !name.trim()) throw new Error("项目名不能为空。");
@@ -485,13 +578,36 @@ export function createProject(homeDir: string, name: string): string {
     writeJson(path.join(dir, ".denova", "lore", "items.json"), { version: 2, items: [] });
   }
 
+  const now = new Date().toISOString();
+  // Denova >= 0.4 uses projects.json; keep books.json for legacy versions.
+  const projectsPath = path.join(homeDir, "projects.json");
+  if (fs.existsSync(projectsPath)) {
+    const doc = readJson<{ version?: number; current_book_id?: string; projects?: Array<Record<string, unknown>> }>(projectsPath);
+    const projects = Array.isArray(doc.projects) ? doc.projects : [];
+    if (!projects.some((p) => p.name === cleaner || p.store_dir === cleaner)) {
+      const storeDir = cleaner.replace(/[\\\/:*?"<>|\n\r]/g, "").trim();
+      projects.push({
+        id: `project-${Date.now().toString(16)}${Math.random().toString(16).slice(2, 10)}`,
+        type: "book",
+        name: cleaner,
+        store_dir: storeDir,
+        location: { kind: "managed", path: `projects/${cleaner}` },
+        created_at: now,
+        updated_at: now,
+        last_opened_at: now,
+      });
+      fs.mkdirSync(path.join(homeDir, "stores", storeDir), { recursive: true });
+      writeJson(projectsPath, { ...doc, version: 5, current_book_id: (projects[projects.length - 1] as { id?: string }).id ?? null, projects });
+    }
+  }
+
   const booksPath = path.join(homeDir, "books.json");
   const doc: { books?: Book[]; current?: string } = fs.existsSync(booksPath)
     ? readJson(booksPath)
     : {};
   const books = Array.isArray(doc.books) ? doc.books : [];
   if (!books.some((b) => b.name === cleaner)) {
-    books.push({ name: cleaner, path: dir, last_opened_at: new Date().toISOString() });
+    books.push({ name: cleaner, path: dir, last_opened_at: now });
   }
   writeJson(booksPath, { ...doc, books, current: cleaner, sort_mode: "recent" });
   return dir;
