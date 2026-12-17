@@ -1,6 +1,6 @@
 {
   "name": "denova-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "license": "Apache-2.0",
   "bin": {
@@ -17,7 +17,9 @@
     "build": "tsc",
     "dev": "node --import tsx src/index.ts",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "tsc && node scripts/smoke.mjs && node scripts/test-v09.mjs",
+    "test:v09": "node scripts/test-v09.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
